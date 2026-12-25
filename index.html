@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#18221a">
+  <meta name="description" content="Tra cứu tồn kho theo size của Gymshark, YoungLA và Breathe Divinity.">
+  <title>Stock Check · Tra cứu tồn kho</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrapper topbar-inner">
+      <a href="./" class="wordmark"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Stock Check</a>
+    </div>
+  </header>
+
+  <main class="wrapper">
+    <section class="intro">
+      <h1>Tìm đồ <em>còn hàng.</em></h1>
+      <p>Tra cứu stock theo size của Gymshark, YoungLA và Breathe Divinity.</p>
+    </section>
+
+    <section class="lookup" aria-label="Tra cứu cửa hàng">
+      <div id="brands" class="brands" role="group" aria-label="Thương hiệu"></div>
+      <form id="search-form" class="search-form" role="search">
+        <label class="store">Khu vực<select id="store" name="store"></select></label>
+        <label class="query">Tên hoặc link sản phẩm<input id="query" name="q" type="search" maxlength="600" required autocomplete="off" spellcheck="false" placeholder="Ví dụ Vital Seamless"></label>
+        <button class="primary" type="submit"><span class="magnify" aria-hidden="true"></span>Tra cứu</button>
+      </form>
+    </section>
+
+    <section id="examples" class="examples" aria-labelledby="examples-title">
+      <h2 id="examples-title">Tra nhanh</h2>
+      <div id="quick-search" class="quick-search"></div>
+    </section>
+
+    <section id="results" class="results" aria-labelledby="results-title" hidden>
+      <div class="results-bar">
+        <div class="results-heading"><h2 id="results-title">Kết quả</h2><p id="status" role="status" aria-live="polite"></p></div>
+        <div class="filters" id="filters" hidden>
+          <label>Size<select id="size"><option value="">Tất cả size</option></select></label>
+          <label>Kho<select id="availability"><option value="">Tất cả</option><option value="in">Còn hàng</option><option value="out">Hết hàng</option></select></label>
+          <button type="button" id="refresh" class="outline">Cập nhật</button>
+        </div>
+      </div>
+      <p id="error" class="error" role="alert" hidden></p>
+      <div id="products" class="products"></div>
+      <button type="button" id="more" class="outline more" hidden>Xem thêm sản phẩm</button>
+    </section>
+
+    <footer>Số lượng hiển thị theo dữ liệu cửa hàng công bố.</footer>
+  </main>
+</body>
+</html>
