@@ -1,3 +1,5 @@
+import { readPublishedQuantities } from './stock-quantities.js'
+
 const endpoint = 'https://gymwear-stock-api.03-vutheanh-11a1.workers.dev/v1/stock'
 const brands = [
   { name: 'Gymshark', example: 'Vital Seamless', stores: [
@@ -23,6 +25,8 @@ let currentBrand = brands[0]
 let activeRequest
 let lastSearch
 let page
+let loadingQuantities = false
+const selectedColors = new Map()
 
 function element(tag, className, content) {
   const result = document.createElement(tag)
@@ -46,6 +50,8 @@ function clearResults() {
   activeRequest = undefined
   lastSearch = undefined
   page = undefined
+  loadingQuantities = false
+  selectedColors.clear()
   submit.disabled = false
   control.size.replaceChildren(new Option('Tất cả size', ''))
   control.availability.value = ''
@@ -60,18 +66,30 @@ function sizeKey(size) {
 
 function variantList(variants) {
   if (!variants.length) return element('p', 'missing-stock', 'Chưa có dữ liệu theo size.')
-  const list = element('dl', 'sizes')
-  list.setAttribute('aria-label', 'Tồn kho theo size')
-  for (const variant of variants) {
-    const row = element('div')
-    const state = variant.stock === 'out' ? 'Hết hàng' : variant.stock !== 'in' ? 'Chưa rõ' :
-      variant.quantity > 0 ? `${number.format(variant.quantity)} cái` : variant.minimum > 0 ? `${number.format(variant.minimum)}+ cái` : 'Còn hàng'
-    const count = element('dd', '', state)
-    count.dataset.stock = variant.stock
-    row.append(element('dt', '', variant.size), count)
-    list.append(row)
+  const table = element('table', 'sizes')
+  table.setAttribute('aria-label', 'Tồn kho theo size')
+  const header = table.createTHead().insertRow()
+  for (const label of ['Size', 'Số lượng', 'Kho']) {
+    const column = element('th', '', label)
+    column.scope = 'col'
+    header.append(column)
   }
-  return list
+  const body = table.createTBody()
+  for (const variant of variants) {
+    const row = body.insertRow()
+    const size = element('th', '', variant.size)
+    size.scope = 'row'
+    const quantity = variant.stock === 'out' ? '0' : variant.quantity > 0 ? number.format(variant.quantity) :
+      variant.minimum > 0 ? `${number.format(variant.minimum)}+` : '—'
+    const count = element('td', 'quantity', quantity)
+    if (quantity === '—') count.setAttribute('aria-label', 'Chưa có số lượng xác nhận')
+    const status = element('span', 'stock-state', variant.stock === 'out' ? 'Hết hàng' : variant.stock === 'in' ? 'Còn hàng' : 'Chưa rõ')
+    status.dataset.stock = variant.stock
+    const stock = element('td')
+    stock.append(status)
+    row.append(size, count, stock)
+  }
+  return table
 }
 
 function productCard(product, variants) {
@@ -103,9 +121,11 @@ function productCard(product, variants) {
     const label = element('label', '', 'Màu')
     const select = element('select')
     for (const color of colors) select.add(new Option(color || 'Mặc định', color))
+    const selected = selectedColors.get(product.url)
+    if (colors.includes(selected)) select.value = selected
     const stock = element('div')
     const render = () => stock.replaceChildren(variantList(variants.filter(item => item.color === select.value)))
-    select.addEventListener('change', render)
+    select.addEventListener('change', () => { selectedColors.set(product.url, select.value); render() })
     label.append(select)
     body.append(label, stock)
     render()
@@ -132,7 +152,8 @@ function renderResults() {
   control.more.hidden = !page.nextCursor
   const loaded = page.nextCursor ? `${number.format(page.items.length)} / ${number.format(page.total)}` : number.format(page.items.length)
   const filtered = size || availability ? ` · ${number.format(matches.length)} phù hợp` : ''
-  control.status.textContent = `${loaded} sản phẩm${filtered} · ${clock.format(page.checkedAt)} giờ VN`
+  const quantityStatus = loadingQuantities ? ' · Đang lấy số lượng…' : ''
+  control.status.textContent = `${loaded} sản phẩm${filtered} · ${clock.format(page.checkedAt)} giờ VN${quantityStatus}`
 }
 
 function sizeOptions() {
@@ -151,9 +172,11 @@ async function search(input, { cursor, keepFilters = false } = {}) {
   lastSearch = input
   if (!cursor) {
     page = undefined
+    loadingQuantities = false
     control.products.replaceChildren()
     control.filters.hidden = true
     if (!keepFilters) {
+      selectedColors.clear()
       control.size.value = ''
       control.availability.value = ''
     }
@@ -175,10 +198,18 @@ async function search(input, { cursor, keepFilters = false } = {}) {
     const products = new Map((cursor ? page.items : []).map(product => [product.url, product]))
     for (const product of result.items) products.set(product.url, product)
     page = { ...result, items: [...products.values()] }
+    loadingQuantities = result.items.length > 0
     sizeOptions()
+    renderResults()
+    const checked = await readPublishedQuantities(input.store, result.items, request.signal)
+    if (activeRequest !== request) return
+    for (const product of checked) products.set(product.url, product)
+    page.items = [...products.values()]
+    loadingQuantities = false
     renderResults()
   } catch (issue) {
     if (activeRequest !== request) return
+    loadingQuantities = false
     if (page) renderResults()
     else control.status.textContent = ''
     control.error.textContent = issue.name === 'AbortError' ? 'Cửa hàng phản hồi chậm. Thử lại.' : issue.message

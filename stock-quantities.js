@@ -1,0 +1,307 @@
+// src/younglaMarkets.ts
+var youngLaStores = {
+	"www.youngla.com": {
+		label: "United States",
+		country: "US",
+		code: "US"
+	},
+	"uk.youngla.com": {
+		label: "United Kingdom",
+		country: "GB",
+		code: "UK"
+	},
+	"eu.youngla.com": {
+		label: "Europe",
+		country: "DE",
+		code: "EU"
+	}
+};
+// src/shopifyMarkets.ts
+var breatheDivinityStore = "breathedivinity.com";
+var shopifyStores = {
+	...youngLaStores,
+	[breatheDivinityStore]: {
+		label: "Global",
+		country: "US",
+		code: "Global"
+	}
+};
+function isShopifyStore(value) {
+	return Object.hasOwn(shopifyStores, value);
+}
+var shopifyHandle = /^[\p{L}\p{M}\p{N}\p{S}_-]{1,255}$/u;
+function shopifyProductLink(raw) {
+	try {
+		const url = new URL(raw);
+		const path = /^\/(?:collections\/[^/]+\/)?products\/([^/]+)\/?$/i.exec(url.pathname)?.[1];
+		if (url.protocol !== "https:" || url.username || url.password || url.port || !path || !isShopifyStore(url.hostname)) return;
+		const handle = decodeURIComponent(path);
+		if (shopifyHandle.test(handle)) return {
+			store: url.hostname,
+			handle
+		};
+	} catch {}
+}
+// src/types.ts
+var STORES = {
+	"row.gymshark.com": "ROW",
+	"www.gymshark.com": "US",
+	"uk.gymshark.com": "UK",
+	"ca.gymshark.com": "CA",
+	"eu.gymshark.com": "EU",
+	"au.gymshark.com": "AU"
+};
+// src/storefront.ts
+var StorefrontError = class extends Error {
+	code;
+	retryAt;
+	constructor(message, code, retryAt) {
+		super(message);
+		this.code = code;
+		this.retryAt = retryAt;
+		this.name = "StorefrontError";
+	}
+};
+function productUrl(raw) {
+	let url;
+	try {
+		url = new URL(raw.trim());
+	} catch {
+		throw new Error("Enter a full Gymshark product URL.");
+	}
+	const path = url.hostname === "www.gymshark.com" ? url.pathname.replace(/^\/(?:en-US|es-US)(?=\/products\/)/i, "") : url.pathname;
+	if (url.protocol !== "https:" || url.username || url.password || url.port || !Object.hasOwn(STORES, url.hostname) || !/^\/products\/[a-z0-9][a-z0-9-]{0,199}\/?$/i.test(path)) throw new Error("Use a product URL from the ROW, US, UK, CA, EU, or AU Gymshark store.");
+	return new URL(url.origin + path.replace(/\/$/, "").toLowerCase());
+}
+function storeFor(url) {
+	return productUrl(url).hostname;
+}
+// src/services/productResolver.ts
+var handlePattern = /^[a-z0-9][a-z0-9-]{0,199}$/;
+var idPattern = /^\d{1,24}$/;
+var record = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : {};
+var list = (value) => Array.isArray(value) ? value : [];
+var str = (value) => typeof value === "string" ? value.trim() : "";
+var id = (value) => typeof value === "number" && Number.isSafeInteger(value) ? String(value) : str(value);
+var amount = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : void 0;
+function readScripts(html, attribute) {
+	const data = [];
+	for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
+		if (!attribute.test(match[1])) continue;
+		try {
+			const value = JSON.parse(match[2]);
+			data.push(...Array.isArray(value) ? value.map(record) : [record(value)]);
+		} catch {}
+	}
+	return data;
+}
+function imageUrl(raw) {
+	try {
+		const url = new URL(str(raw));
+		if (url.protocol === "https:" && !url.username && !url.password && !url.port && [
+			"cdn.shopify.com",
+			"images.ctfassets.net",
+			"assets.gymshark.com",
+			"images.gymshark.com"
+		].includes(url.hostname)) return url.href;
+	} catch {}
+}
+function readProductSizes(raw) {
+	const color = record(raw);
+	return list(color.availableSizes).flatMap((rawSize) => {
+		const size = record(rawSize);
+		const sizeId = id(size.id);
+		const label = str(size.size);
+		if (!idPattern.test(sizeId) || !label || label.length > 60) return [];
+		const stock = color.comingSoonPreview || size.inStock === false || color.inStock === false ? "out" : size.inStock === true ? "in" : "unknown";
+		const quantity = size.inventoryQuantity;
+		const confirmedQuantity = typeof quantity === "number" && Number.isSafeInteger(quantity) && (stock === "in" && quantity > 0 || stock === "out" && quantity === 0);
+		return [{
+			id: sizeId,
+			label,
+			stock,
+			price: amount(size.price),
+			inventoryQuantity: confirmedQuantity ? quantity : void 0
+		}];
+	});
+}
+function readColor(raw, origin, fallbackCurrency) {
+	const color = record(raw);
+	const productId = id(color.id);
+	const label = str(color.colour);
+	const handle = str(color.handle);
+	if (!idPattern.test(productId) || !label || !handlePattern.test(handle)) return;
+	const media = record(color.featuredMedia);
+	const currency = str(color.currencyCode) || fallbackCurrency;
+	return {
+		id: productId,
+		label,
+		sizes: readProductSizes(color),
+		url: origin + "/products/" + handle,
+		image: imageUrl(media.url) || imageUrl(media.src),
+		price: amount(color.price),
+		currency: /^[A-Z]{3}$/.test(currency) ? currency : void 0
+	};
+}
+function parseProduct(html, rawUrl, now = Date.now()) {
+	const url = productUrl(rawUrl);
+	const data = record(record(record(readScripts(html, /\bid=["']__NEXT_DATA__["']/i)[0]?.props).pageProps).productData);
+	const primary = record(data.product);
+	const fallbackCurrency = list(readScripts(html, /\btype=["']application\/ld\+json["']/i).find((item) => item["@type"] === "ProductGroup")?.hasVariant).map((item) => str(record(record(item).offers).priceCurrency)).find(Boolean) || "";
+	const first = readColor(primary, url.origin, fallbackCurrency);
+	if (!first || first.url !== url.href || !str(primary.title)) {
+		if (/<title[^>]*>[^<]*(?:captcha|access denied|just a moment|waiting room|attention required|verify you are human)/i.test(html) || /\bid=["'](?:challenge-form|cf-challenge-running|queue-it_page)["']/i.test(html)) throw new StorefrontError("Gymshark displayed an access challenge or waiting room.", "blocked");
+		throw new StorefrontError("The Gymshark page did not expose recognizable product data.", "layout");
+	}
+	const colors = /* @__PURE__ */ new Map([[first.id, first]]);
+	for (const raw of list(data.variants)) {
+		const color = readColor(raw, url.origin, fallbackCurrency);
+		if (color && !colors.has(color.id)) colors.set(color.id, color);
+	}
+	return {
+		id: first.id,
+		title: str(primary.title),
+		store: storeFor(url.href),
+		url: url.href,
+		checkedAt: now,
+		colors: [...colors.values()]
+	};
+}
+"jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+// src/services/shopifyStore.ts
+function youngLaPublishedInventory(html, product) {
+	const script = /<script\b[^>]*\bid=["']back-in-stock-helper-embedded["'][^>]*>([\s\S]*?)<\/script\s*>/i.exec(html)?.[1];
+	const json = (script && /\b_BISConfig\.product\s*=\s*(\{[^\r\n]+\});/.exec(script)?.[1]) ?? /\bvar productGroup\s*=\s*\{\};\s*var Variants\s*=\s*(\[[^\r\n]+\]);/.exec(html)?.[1];
+	if (!json || product.upcoming || product.appOnly) return product.variants;
+	let listing;
+	try {
+		listing = JSON.parse(json);
+	} catch {
+		return product.variants;
+	}
+	const variants = Array.isArray(listing) ? listing : listing?.handle === product.handle ? listing.variants : void 0;
+	if (!Array.isArray(variants)) return product.variants;
+	const byId = new Map(variants.filter((row) => Number.isSafeInteger(row?.id) && row.inventory_management === "shopify" && Number.isSafeInteger(row.inventory_quantity)).map((row) => [String(row.id), row]));
+	return product.variants.map((variant) => {
+		const row = byId.get(variant.id);
+		if (!row || row.available !== variant.available || row.inventory_quantity > 0 !== variant.available) return variant;
+		return {
+			...variant,
+			inventoryQuantity: Math.max(row.inventory_quantity, 0)
+		};
+	});
+}
+function breatheDivinityPublishedInventory(html, product) {
+	if (product.upcoming || product.appOnly) return product.variants;
+	const limits = new Set([...html.matchAll(/\sdata-remaining-max\s*=\s*["']([1-9]\d*)["']/gi)].map((match) => Number(match[1])));
+	const [limit] = limits;
+	if (limits.size !== 1 || !Number.isSafeInteger(limit)) return product.variants;
+	const quantities = /* @__PURE__ */ new Map();
+	for (const [, attrs, json] of html.matchAll(/<script\b([^>]*\sdata-product-remaining-json(?=\s|=|>)[^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
+		if (!/\stype\s*=\s*["']application\/json["']/i.test(attrs)) continue;
+		let rows;
+		try {
+			rows = JSON.parse(json);
+		} catch {
+			continue;
+		}
+		if (!rows || typeof rows !== "object" || Array.isArray(rows)) continue;
+		for (const [id, value] of Object.entries(rows)) {
+			const count = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+			if (!/^\d+$/.test(id) || typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) continue;
+			const previous = quantities.get(id);
+			quantities.set(id, previous === void 0 || previous === count ? count : null);
+		}
+	}
+	return product.variants.map((variant) => {
+		const count = quantities.get(variant.id);
+		if (count == null || count > 0 !== variant.available) return variant;
+		return count >= limit ? {
+			...variant,
+			inventoryMinimum: limit
+		} : {
+			...variant,
+			inventoryQuantity: count
+		};
+	});
+}
+// src/services/webStockQuantities.ts
+function gymsharkQuantities(product, url, html) {
+	const listing = parseProduct(html, url.href).colors.find((color) => color.url === url.href);
+	if (!listing) return product;
+	const sizes = new Map(listing.sizes.map((size) => [size.id, size]));
+	return {
+		...product,
+		variants: product.variants.map((variant) => {
+			const size = sizes.get(variant.id);
+			if (!size || size.stock === "unknown") return variant;
+			return {
+				...variant,
+				stock: size.stock,
+				quantity: size.inventoryQuantity ?? (size.stock === variant.stock ? variant.quantity : void 0),
+				minimum: void 0
+			};
+		})
+	};
+}
+function shopifyQuantities(product, handle, breathe, html) {
+	const listing = {
+		handle,
+		title: product.title,
+		upcoming: false,
+		variants: product.variants.filter((variant) => variant.stock !== "unknown").map((variant) => ({
+			id: variant.id,
+			size: variant.size,
+			color: variant.color,
+			available: variant.stock === "in"
+		}))
+	};
+	const sizes = new Map((breathe ? breatheDivinityPublishedInventory : youngLaPublishedInventory)(html, listing).map((size) => [size.id, size]));
+	return {
+		...product,
+		variants: product.variants.map((variant) => {
+			const size = sizes.get(variant.id);
+			if (size?.inventoryQuantity !== void 0) return {
+				...variant,
+				quantity: size.inventoryQuantity,
+				minimum: void 0
+			};
+			if (size?.inventoryMinimum !== void 0 && variant.quantity === void 0) return {
+				...variant,
+				minimum: size.inventoryMinimum
+			};
+			return variant;
+		})
+	};
+}
+async function readQuantities(store, product, signal) {
+	try {
+		const gymshark = Object.hasOwn(STORES, store);
+		const gymUrl = gymshark ? productUrl(product.url) : void 0;
+		const shopify = gymshark ? void 0 : shopifyProductLink(product.url);
+		const url = gymUrl?.href ?? product.url;
+		if ((gymUrl?.hostname ?? shopify?.store) !== store) return product;
+		const response = await fetch(url, {
+			credentials: "omit",
+			redirect: "error",
+			cache: "no-store",
+			signal: AbortSignal.any([signal, AbortSignal.timeout(5e3)])
+		});
+		if (!response.ok || !response.headers.get("Content-Type")?.includes("text/html") || response.headers.get("cf-mitigated") === "challenge" || response.headers.get("x-amzn-waf-action")) return product;
+		const html = await response.text();
+		if (gymUrl) return gymsharkQuantities(product, gymUrl, html);
+		if (shopify) return shopifyQuantities(product, shopify.handle, store === breatheDivinityStore, html);
+	} catch {}
+	return product;
+}
+async function readPublishedQuantities(store, products, signal) {
+	if (!Object.hasOwn(STORES, store) && store !== "www.youngla.com" && store !== "breathedivinity.com") return products;
+	const results = [...products];
+	const batchSize = 4;
+	for (let offset = 0; offset < products.length && !signal.aborted; offset += batchSize) {
+		const batch = await Promise.all(products.slice(offset, offset + batchSize).map((product) => readQuantities(store, product, signal)));
+		results.splice(offset, batch.length, ...batch);
+	}
+	return results;
+}
+export { readPublishedQuantities };
