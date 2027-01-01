@@ -1,6 +1,7 @@
-import { readPublishedQuantities } from './stock-quantities.js'
+import { createDarcSportGuestCart, readPublishedQuantities } from './stock-quantities.js?v=guest-cart'
 
 const endpoint = 'https://gymwear-stock-api.03-vutheanh-11a1.workers.dev/v1/stock'
+const darcSportStore = 'shop.darcsport.com'
 const brands = [
   { name: 'Gymshark', example: 'Vital Seamless', stores: [
     ['www.gymshark.com', 'Mỹ · US'], ['uk.gymshark.com', 'Anh · UK'], ['au.gymshark.com', 'Úc · AU'],
@@ -10,11 +11,12 @@ const brands = [
     ['www.youngla.com', 'Mỹ · US'], ['uk.youngla.com', 'Anh · UK'], ['eu.youngla.com', 'Châu Âu · EU'],
   ] },
   { name: 'Breathe Divinity', example: 'DoomTech', stores: [['breathedivinity.com', 'Quốc tế']] },
-  { name: 'Darc Sport', example: 'Wolves', stores: [['shop.darcsport.com', 'Quốc tế']] },
+  { name: 'Darc Sport', example: 'Wolves', stores: [[darcSportStore, 'Quốc tế']] },
 ]
 
 const control = Object.fromEntries([
   'brands', 'store', 'query', 'examples', 'quick-search', 'results', 'status', 'filters', 'size', 'availability', 'refresh', 'error', 'products', 'more', 'search-form',
+  'guest-cart', 'guest-picks', 'guest-count', 'guest-items', 'guest-hint', 'guest-submit', 'guest-error',
 ].map(id => [id, document.getElementById(id)]))
 const submit = control['search-form'].querySelector('button[type="submit"]')
 const sizeAliases = new Map(Object.entries({
@@ -28,6 +30,8 @@ let lastSearch
 let page
 let loadingQuantities = false
 const selectedColors = new Map()
+const guestItems = new Map()
+let guestRequest
 
 function element(tag, className, content) {
   const result = document.createElement(tag)
@@ -41,6 +45,10 @@ function chooseBrand(brand, store) {
   for (const button of control.brands.children) button.setAttribute('aria-pressed', String(button.textContent === brand.name))
   control.store.replaceChildren(...brand.stores.map(([value, label]) => new Option(label, value)))
   if (store) control.store.value = store
+  if (control.store.value !== darcSportStore) {
+    guestRequest?.abort()
+    control['guest-cart'].hidden = true
+  }
   if (brand.stores.length === 1) control.store.disabled = true
   else control.store.disabled = false
   control.query.placeholder = `Ví dụ ${brand.example}`
@@ -65,12 +73,72 @@ function sizeKey(size) {
   return sizeAliases.get(key) ?? key
 }
 
-function variantList(variants) {
+function toggleGuestItem(product, variant) {
+  if (guestItems.has(variant.id)) guestItems.delete(variant.id)
+  else guestItems.set(variant.id, {
+    label: [product.title, variant.color, variant.size].filter(Boolean).join(' · '),
+    quantity: '1',
+  })
+  control['guest-error'].hidden = true
+  renderGuestCart()
+}
+
+function updateGuestControls() {
+  const count = guestItems.size
+  const pending = Boolean(guestRequest && !guestRequest.signal.aborted)
+  control['guest-cart'].hidden = lastSearch?.store !== darcSportStore || (!count && !page?.items.length)
+  control['guest-hint'].hidden = count > 0
+  control['guest-picks'].hidden = count === 0
+  if (!count) control['guest-picks'].open = false
+  control['guest-count'].textContent = `${count} size đã chọn`
+  control['guest-submit'].disabled = !count || pending
+  control['guest-submit'].textContent = pending ? 'Đang xác nhận giỏ…' : 'Guest Checkout'
+}
+
+function renderGuestCart() {
+  updateGuestControls()
+  control['guest-items'].replaceChildren(...Array.from(guestItems, ([id, item]) => {
+    const row = element('li')
+    const input = element('input')
+    input.type = 'number'
+    input.min = '1'
+    input.max = '2147483647'
+    input.step = '1'
+    input.required = true
+    input.value = item.quantity
+    input.disabled = Boolean(guestRequest)
+    input.setAttribute('aria-label', `Số mua · ${item.label}`)
+    input.addEventListener('input', () => { item.quantity = input.value })
+    const remove = element('button', 'outline', 'Bỏ')
+    remove.type = 'button'
+    remove.disabled = Boolean(guestRequest)
+    remove.setAttribute('aria-label', `Bỏ ${item.label}`)
+    remove.addEventListener('click', () => {
+      guestItems.delete(id)
+      control['guest-error'].hidden = true
+      renderGuestCart()
+      if (!control['guest-picks'].hidden) control['guest-count'].focus()
+    })
+    row.append(element('span', '', item.label), input, remove)
+    return row
+  }))
+  for (const button of control.products.querySelectorAll('[data-guest-id]')) updateGuestButton(button)
+}
+
+function updateGuestButton(button) {
+  const chosen = guestItems.has(button.dataset.guestId)
+  button.textContent = chosen ? 'Đã chọn' : 'Thêm'
+  button.setAttribute('aria-pressed', String(chosen))
+  button.disabled = Boolean(guestRequest)
+}
+
+function variantList(product, variants) {
   if (!variants.length) return element('p', 'missing-stock', 'Chưa có dữ liệu theo size.')
+  const darcSport = lastSearch.store === darcSportStore
   const table = element('table', 'sizes')
   table.setAttribute('aria-label', 'Tồn kho theo size')
   const header = table.createTHead().insertRow()
-  for (const label of ['Size', 'Số lượng', 'Kho']) {
+  for (const label of darcSport ? ['Size', 'Số lượng', 'Kho', 'Chọn'] : ['Size', 'Số lượng', 'Kho']) {
     const column = element('th', '', label)
     column.scope = 'col'
     header.append(column)
@@ -89,6 +157,18 @@ function variantList(variants) {
     const stock = element('td')
     stock.append(status)
     row.append(size, count, stock)
+    if (darcSport) {
+      const action = row.insertCell()
+      if (variant.stock === 'in' && /^[1-9]\d*$/.test(variant.id)) {
+        const button = element('button', 'outline guest-add')
+        button.type = 'button'
+        button.dataset.guestId = variant.id
+        button.setAttribute('aria-label', `Chọn ${product.title} · ${variant.size}`)
+        button.addEventListener('click', () => toggleGuestItem(product, variant))
+        updateGuestButton(button)
+        action.append(button)
+      }
+    }
   }
   return table
 }
@@ -125,12 +205,12 @@ function productCard(product, variants) {
     const selected = selectedColors.get(product.url)
     if (colors.includes(selected)) select.value = selected
     const stock = element('div')
-    const render = () => stock.replaceChildren(variantList(variants.filter(item => item.color === select.value)))
+    const render = () => stock.replaceChildren(variantList(product, variants.filter(item => item.color === select.value)))
     select.addEventListener('change', () => { selectedColors.set(product.url, select.value); render() })
     label.append(select)
     body.append(label, stock)
     render()
-  } else body.append(variantList(variants))
+  } else body.append(variantList(product, variants))
   card.append(head, body)
   return card
 }
@@ -155,6 +235,7 @@ function renderResults() {
   const filtered = size || availability ? ` · ${number.format(matches.length)} phù hợp` : ''
   const quantityStatus = loadingQuantities ? ' · Đang lấy số lượng…' : ''
   control.status.textContent = `${loaded} sản phẩm${filtered} · ${clock.format(page.checkedAt)} giờ VN${quantityStatus}`
+  updateGuestControls()
 }
 
 function sizeOptions() {
@@ -185,6 +266,7 @@ async function search(input, { cursor, keepFilters = false } = {}) {
   control.examples.hidden = true
   control.results.hidden = false
   control.error.hidden = true
+  updateGuestControls()
   control.status.textContent = 'Đang kiểm tra stock…'
   submit.disabled = control.more.disabled = control.refresh.disabled = true
   control.more.hidden = !cursor
@@ -253,6 +335,41 @@ control.size.addEventListener('change', renderResults)
 control.availability.addEventListener('change', renderResults)
 control.refresh.addEventListener('click', () => { if (lastSearch) void search(lastSearch, { keepFilters: true }) })
 control.more.addEventListener('click', () => { if (lastSearch && page?.nextCursor) void search(lastSearch, { cursor: page.nextCursor }) })
+control['guest-cart'].addEventListener('submit', async event => {
+  event.preventDefault()
+  if (lastSearch?.store !== darcSportStore || !guestItems.size || guestRequest) return
+  const form = event.currentTarget
+  if (!form.checkValidity()) {
+    control['guest-picks'].open = true
+    form.reportValidity()
+    return
+  }
+  const lines = Array.from(guestItems, ([id, item]) => ({ id, quantity: Number(item.quantity) }))
+  const request = new AbortController()
+  guestRequest = request
+  control['guest-error'].hidden = true
+  renderGuestCart()
+  try {
+    const url = await createDarcSportGuestCart(lines, request.signal)
+    if (!request.signal.aborted) {
+      location.assign(url)
+      return
+    }
+  } catch (issue) {
+    if (!request.signal.aborted) {
+      control['guest-error'].textContent = issue.message
+      control['guest-error'].hidden = false
+    }
+  }
+  guestRequest = undefined
+  renderGuestCart()
+})
+window.addEventListener('pageshow', event => {
+  if (event.persisted) {
+    guestRequest = undefined
+    renderGuestCart()
+  }
+})
 control['search-form'].addEventListener('submit', event => {
   event.preventDefault()
   const query = control.query.value.trim()
@@ -260,7 +377,7 @@ control['search-form'].addEventListener('submit', event => {
   if (/^https?:/i.test(query)) {
     try {
       const url = new URL(query)
-      const host = ['darcsport.com', 'www.darcsport.com'].includes(url.hostname) ? 'shop.darcsport.com' : url.hostname
+      const host = ['darcsport.com', 'www.darcsport.com'].includes(url.hostname) ? darcSportStore : url.hostname
       const brand = brands.find(brand => brand.stores.some(([store]) => store === host))
       if (brand) chooseBrand(brand, host)
     } catch { /* The stock service validates product URLs. */ }

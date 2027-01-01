@@ -61,6 +61,8 @@ function darcSportProductLink(raw) {
 		handle: link.handle
 	};
 }
+// src/shopify.ts
+var shopifyEndpoint = (host) => `https://${host}/api/2026-07/graphql.json`;
 // src/types.ts
 var STORES = {
 	"row.gymshark.com": "ROW",
@@ -185,6 +187,40 @@ function parseProduct(html, rawUrl, now = Date.now()) {
 		checkedAt: now,
 		colors: [...colors.values()]
 	};
+}
+// src/services/verifiedGuestCart.ts
+var variantPrefix = "gid://shopify/ProductVariant/";
+var maxVerifiedLines = 100;
+async function createVerifiedGuestCart(lines, countryCode, post) {
+	if (lines.length > maxVerifiedLines) throw new StorefrontError(`Select up to ${maxVerifiedLines} variants per checkout.`, "cart");
+	const result = (await post(`mutation CreateGuestCart($input: CartInput!) {
+    cartCreate(input: $input) {
+      cart { id }
+      userErrors { code }
+      warnings { code }
+    }
+  }`, { input: {
+		lines: lines.map((line) => ({
+			merchandiseId: variantPrefix + line.id,
+			quantity: line.quantity
+		})),
+		...countryCode ? { buyerIdentity: { countryCode } } : {}
+	} })).cartCreate;
+	const id = result?.cart?.id;
+	if (!id || result.userErrors?.length || result.warnings?.length) throw new StorefrontError("Shopify could not accept the selected items and quantities in a guest cart.", "cart");
+	const { cart } = await post(`query VerifyGuestCart($id: ID!) {
+    cart(id: $id) {
+      checkoutUrl totalQuantity
+      lines(first: ${maxVerifiedLines}) {
+        nodes { quantity merchandise { ... on ProductVariant { id } } }
+        pageInfo { hasNextPage }
+      }
+    }
+  }`, { id });
+	const actual = cart?.lines?.nodes;
+	const exact = Array.isArray(actual) && actual.length === lines.length && lines.every((line) => actual.some((item) => item?.merchandise?.id === variantPrefix + line.id && item.quantity === line.quantity));
+	if (!cart?.checkoutUrl || cart.lines?.pageInfo?.hasNextPage !== false || !exact || cart.totalQuantity !== lines.reduce((sum, line) => sum + line.quantity, 0)) throw new StorefrontError("The guest cart did not confirm the requested items and quantities.", "cart");
+	return cart.checkoutUrl;
 }
 "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
 // src/services/shopifyStore.ts
@@ -335,4 +371,33 @@ async function readPublishedQuantities(store, products, signal) {
 	}
 	return results;
 }
-export { readPublishedQuantities };
+async function createDarcSportGuestCart(lines, cancel) {
+	if (!lines.length || new Set(lines.map((line) => line.id)).size !== lines.length || lines.some((line) => !/^[1-9]\d*$/.test(line.id) || !Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > 0x7fffffff)) throw new Error("Kiểm tra lại size và số lượng đã chọn.");
+	const signal = AbortSignal.any([cancel, AbortSignal.timeout(15e3)]);
+	try {
+		const checkout = await createVerifiedGuestCart(lines, void 0, async (query, variables) => {
+			const response = await fetch(shopifyEndpoint(darcSportStore), {
+				method: "POST",
+				credentials: "omit",
+				redirect: "error",
+				cache: "no-store",
+				signal,
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					query,
+					variables
+				})
+			});
+			const result = await response.json();
+			if (!response.ok || !result.data || result.errors?.length) throw new Error("Shopify did not return cart data.");
+			return result.data;
+		});
+		const url = new URL(checkout);
+		if (url.origin === `https://shop.darcsport.com` && !url.username && !url.password && /^\/(?:cart\/c\/|checkouts?\/)[a-z0-9]/i.test(url.pathname)) return url.href;
+	} catch (error) {
+		cancel.throwIfAborted();
+		if (error instanceof StorefrontError && error.code === "cart") throw new Error("Darc Sport chưa xác nhận đủ size và số lượng đã chọn. Kiểm tra lại tồn kho rồi thử lại.");
+	}
+	throw new Error("Chưa mở được checkout Darc Sport. Thử lại sau.");
+}
+export { createDarcSportGuestCart, readPublishedQuantities };
