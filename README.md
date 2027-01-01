@@ -1,5 +1,5 @@
 # Stock Check
 
-Trang tra cứu stock theo size theo tên hoặc link sản phẩm của Gymshark, YoungLA và Breathe Divinity. Chọn thương hiệu, khu vực, tên sản phẩm rồi lọc các kết quả đã tải theo size hoặc tình trạng còn hàng.
+Trang tra cứu stock theo size theo tên hoặc link sản phẩm của Gymshark, YoungLA, Breathe Divinity và Darc Sport. Chọn thương hiệu, khu vực, tên sản phẩm rồi lọc các kết quả đã tải theo size hoặc tình trạng còn hàng.
 
 GitHub Pages phục vụ giao diện từ nhánh `main`. Cloudflare Worker đọc catalog qua `/v1/stock`. Trình duyệt đọc thêm số lượng công khai trên trang sản phẩm rồi đối chiếu theo mã size. Bảng hiển thị số lượng cạnh tình trạng hàng. Dấu `+` biểu thị mức tối thiểu, còn `—` là chưa có số xác nhận.

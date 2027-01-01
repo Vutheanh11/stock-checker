@@ -10,6 +10,7 @@ const brands = [
     ['www.youngla.com', 'Mỹ · US'], ['uk.youngla.com', 'Anh · UK'], ['eu.youngla.com', 'Châu Âu · EU'],
   ] },
   { name: 'Breathe Divinity', example: 'DoomTech', stores: [['breathedivinity.com', 'Quốc tế']] },
+  { name: 'Darc Sport', example: 'Wolves', stores: [['shop.darcsport.com', 'Quốc tế']] },
 ]
 
 const control = Object.fromEntries([
@@ -259,8 +260,9 @@ control['search-form'].addEventListener('submit', event => {
   if (/^https?:/i.test(query)) {
     try {
       const url = new URL(query)
-      const brand = brands.find(brand => brand.stores.some(([store]) => store === url.hostname))
-      if (brand) chooseBrand(brand, url.hostname)
+      const host = ['darcsport.com', 'www.darcsport.com'].includes(url.hostname) ? 'shop.darcsport.com' : url.hostname
+      const brand = brands.find(brand => brand.stores.some(([store]) => store === host))
+      if (brand) chooseBrand(brand, host)
     } catch { /* The stock service validates product URLs. */ }
   }
   void search({ store: control.store.value, q: query })

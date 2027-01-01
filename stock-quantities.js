@@ -18,6 +18,7 @@ var youngLaStores = {
 };
 // src/shopifyMarkets.ts
 var breatheDivinityStore = "breathedivinity.com";
+var darcSportStore = "shop.darcsport.com";
 var shopifyStores = {
 	...youngLaStores,
 	[breatheDivinityStore]: {
@@ -30,17 +31,35 @@ function isShopifyStore(value) {
 	return Object.hasOwn(shopifyStores, value);
 }
 var shopifyHandle = /^[\p{L}\p{M}\p{N}\p{S}_-]{1,255}$/u;
-function shopifyProductLink(raw) {
+function readProductLink(raw) {
 	try {
 		const url = new URL(raw);
 		const path = /^\/(?:collections\/[^/]+\/)?products\/([^/]+)\/?$/i.exec(url.pathname)?.[1];
-		if (url.protocol !== "https:" || url.username || url.password || url.port || !path || !isShopifyStore(url.hostname)) return;
+		if (url.protocol !== "https:" || url.username || url.password || url.port || !path) return;
 		const handle = decodeURIComponent(path);
 		if (shopifyHandle.test(handle)) return {
 			store: url.hostname,
 			handle
 		};
 	} catch {}
+}
+function shopifyProductLink(raw) {
+	const link = readProductLink(raw);
+	if (link && isShopifyStore(link.store)) return {
+		store: link.store,
+		handle: link.handle
+	};
+}
+function darcSportProductLink(raw) {
+	const link = readProductLink(raw);
+	if (link && [
+		"shop.darcsport.com",
+		"darcsport.com",
+		"www.darcsport.com"
+	].includes(link.store)) return {
+		store: darcSportStore,
+		handle: link.handle
+	};
 }
 // src/types.ts
 var STORES = {
@@ -169,9 +188,7 @@ function parseProduct(html, rawUrl, now = Date.now()) {
 }
 "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
 // src/services/shopifyStore.ts
-function youngLaPublishedInventory(html, product) {
-	const script = /<script\b[^>]*\bid=["']back-in-stock-helper-embedded["'][^>]*>([\s\S]*?)<\/script\s*>/i.exec(html)?.[1];
-	const json = (script && /\b_BISConfig\.product\s*=\s*(\{[^\r\n]+\});/.exec(script)?.[1]) ?? /\bvar productGroup\s*=\s*\{\};\s*var Variants\s*=\s*(\[[^\r\n]+\]);/.exec(html)?.[1];
+function trackedInventory(json, product, preferListing = false) {
 	if (!json || product.upcoming || product.appOnly) return product.variants;
 	let listing;
 	try {
@@ -184,12 +201,21 @@ function youngLaPublishedInventory(html, product) {
 	const byId = new Map(variants.filter((row) => Number.isSafeInteger(row?.id) && row.inventory_management === "shopify" && Number.isSafeInteger(row.inventory_quantity)).map((row) => [String(row.id), row]));
 	return product.variants.map((variant) => {
 		const row = byId.get(variant.id);
-		if (!row || row.available !== variant.available || row.inventory_quantity > 0 !== variant.available) return variant;
+		if (!row || row.available !== row.inventory_quantity > 0 || !preferListing && row.available !== variant.available) return variant;
 		return {
 			...variant,
+			available: row.available,
 			inventoryQuantity: Math.max(row.inventory_quantity, 0)
 		};
 	});
+}
+function youngLaPublishedInventory(html, product) {
+	const script = /<script\b[^>]*\bid=["']back-in-stock-helper-embedded["'][^>]*>([\s\S]*?)<\/script\s*>/i.exec(html)?.[1];
+	return trackedInventory((script && /\b_BISConfig\.product\s*=\s*(\{[^\r\n]+\});/.exec(script)?.[1]) ?? /\bvar productGroup\s*=\s*\{\};\s*var Variants\s*=\s*(\[[^\r\n]+\]);/.exec(html)?.[1], product);
+}
+function darcSportPublishedInventory(html, product) {
+	const script = /<script\b[^>]*\bid=["']swym-snippet["'][^>]*>([\s\S]*?)<\/script\s*>/i.exec(html)?.[1];
+	return trackedInventory(script && /\bwindow\.SwymProductInfo\.product\s*=\s*(\{[^\r\n]+\});/.exec(script)?.[1], product, true);
 }
 function breatheDivinityPublishedInventory(html, product) {
 	if (product.upcoming || product.appOnly) return product.variants;
@@ -244,7 +270,7 @@ function gymsharkQuantities(product, url, html) {
 		})
 	};
 }
-function shopifyQuantities(product, handle, breathe, html) {
+function shopifyQuantities(product, handle, store, html) {
 	const listing = {
 		handle,
 		title: product.title,
@@ -256,13 +282,14 @@ function shopifyQuantities(product, handle, breathe, html) {
 			available: variant.stock === "in"
 		}))
 	};
-	const sizes = new Map((breathe ? breatheDivinityPublishedInventory : youngLaPublishedInventory)(html, listing).map((size) => [size.id, size]));
+	const sizes = new Map((store === "breathedivinity.com" ? breatheDivinityPublishedInventory : store === "shop.darcsport.com" ? darcSportPublishedInventory : youngLaPublishedInventory)(html, listing).map((size) => [size.id, size]));
 	return {
 		...product,
 		variants: product.variants.map((variant) => {
 			const size = sizes.get(variant.id);
 			if (size?.inventoryQuantity !== void 0) return {
 				...variant,
+				stock: size.available ? "in" : "out",
 				quantity: size.inventoryQuantity,
 				minimum: void 0
 			};
@@ -278,7 +305,7 @@ async function readQuantities(store, product, signal) {
 	try {
 		const gymshark = Object.hasOwn(STORES, store);
 		const gymUrl = gymshark ? productUrl(product.url) : void 0;
-		const shopify = gymshark ? void 0 : shopifyProductLink(product.url);
+		const shopify = gymshark ? void 0 : shopifyProductLink(product.url) ?? darcSportProductLink(product.url);
 		const url = gymUrl?.href ?? product.url;
 		if ((gymUrl?.hostname ?? shopify?.store) !== store) return product;
 		const response = await fetch(url, {
@@ -290,12 +317,16 @@ async function readQuantities(store, product, signal) {
 		if (!response.ok || !response.headers.get("Content-Type")?.includes("text/html") || response.headers.get("cf-mitigated") === "challenge" || response.headers.get("x-amzn-waf-action")) return product;
 		const html = await response.text();
 		if (gymUrl) return gymsharkQuantities(product, gymUrl, html);
-		if (shopify) return shopifyQuantities(product, shopify.handle, store === breatheDivinityStore, html);
+		if (shopify) return shopifyQuantities(product, shopify.handle, store, html);
 	} catch {}
 	return product;
 }
 async function readPublishedQuantities(store, products, signal) {
-	if (!Object.hasOwn(STORES, store) && store !== "www.youngla.com" && store !== "breathedivinity.com") return products;
+	if (!Object.hasOwn(STORES, store) && ![
+		"www.youngla.com",
+		"breathedivinity.com",
+		"shop.darcsport.com"
+	].includes(store)) return products;
 	const results = [...products];
 	const batchSize = 4;
 	for (let offset = 0; offset < products.length && !signal.aborted; offset += batchSize) {
