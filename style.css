@@ -64,7 +64,8 @@ h2 { margin: 0; font-size: 21px; line-height: 1.25; letter-spacing: -.04em; }
 .filters select { min-height: 38px; padding: 6px 9px; font-size: 12px; }
 .filters button { min-height: 38px; font-size: 12px; }
 .error { margin: 0; color: #801e13; padding: 13px 15px; border: 1px solid #efcfc6; border-radius: 10px; background: #fff4ef; font-size: 13px; }
-.guest-cart { margin-bottom: 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+.guest-cart { margin: 14px 20px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+#guest-submit:disabled { cursor: default; }
 .guest-bar { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 10px; }
 .guest-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .guest-bar > p { flex: 1 1 180px; margin: 0; align-self: center; color: var(--muted); font-size: 12px; }
@@ -108,6 +109,7 @@ footer { margin: 38px 0 20px; padding-top: 14px; border-top: 1px solid var(--lin
   .intro { margin-top: 15px; border-radius: 16px; padding: 24px 18px 34px; }
   .intro p { font-size: 12px; }
   .lookup { margin-inline: 5px; padding: 13px; border-radius: 12px; }
+  .guest-cart { margin-inline: 5px; }
   .brands button { font-size: 12px; padding: 7px 10px; }
   .search-form { grid-template-columns: minmax(92px, .7fr) minmax(0, 1.3fr); row-gap: 10px; }
   .search-form .primary { grid-column: 1 / -1; }

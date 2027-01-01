@@ -45,13 +45,11 @@ function chooseBrand(brand, store) {
   for (const button of control.brands.children) button.setAttribute('aria-pressed', String(button.textContent === brand.name))
   control.store.replaceChildren(...brand.stores.map(([value, label]) => new Option(label, value)))
   if (store) control.store.value = store
-  if (control.store.value !== darcSportStore) {
-    guestRequest?.abort()
-    control['guest-cart'].hidden = true
-  }
+  if (control.store.value !== darcSportStore) guestRequest?.abort()
   if (brand.stores.length === 1) control.store.disabled = true
   else control.store.disabled = false
   control.query.placeholder = `Ví dụ ${brand.example}`
+  updateGuestControls()
 }
 
 function clearResults() {
@@ -86,7 +84,15 @@ function toggleGuestItem(product, variant) {
 function updateGuestControls() {
   const count = guestItems.size
   const pending = Boolean(guestRequest && !guestRequest.signal.aborted)
-  control['guest-cart'].hidden = lastSearch?.store !== darcSportStore || (!count && !page?.items.length)
+  const darcSport = control.store.value === darcSportStore
+  control['guest-cart'].hidden = !darcSport
+  if (!darcSport) return
+  const variants = lastSearch?.store === darcSportStore ? page?.items.flatMap(item => item.variants) : undefined
+  const outOfStock = !loadingQuantities && variants?.length && variants.every(variant => variant.stock === 'out')
+  const hint = !variants?.length ? 'Tra cứu sản phẩm rồi bấm Thêm ở size còn hàng.' :
+    outOfStock ? 'Các kết quả đã tải đều hết hàng. Thử tên khác hoặc xem thêm sản phẩm nếu có.' :
+      'Bấm Thêm ở size còn hàng rồi chọn Guest Checkout.'
+  if (control['guest-hint'].textContent !== hint) control['guest-hint'].textContent = hint
   control['guest-hint'].hidden = count > 0
   control['guest-picks'].hidden = count === 0
   if (!count) control['guest-picks'].open = false

@@ -9,8 +9,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./style.css?v=guest-fill">
-  <script type="module" src="./app.js?v=guest-fill"></script>
+  <link rel="stylesheet" href="./style.css?v=darc-entry">
+  <script type="module" src="./app.js?v=darc-entry"></script>
 </head>
 <body>
   <header class="topbar">
@@ -34,6 +34,21 @@
       </form>
     </section>
 
+    <form id="guest-cart" class="guest-cart" aria-label="Giỏ Darc Sport" novalidate hidden>
+      <div class="guest-bar">
+        <details id="guest-picks">
+          <summary id="guest-count" aria-live="polite"></summary>
+          <ul id="guest-items"></ul>
+        </details>
+        <p id="guest-hint" role="status">Tra cứu sản phẩm rồi bấm Thêm ở size còn hàng.</p>
+        <div class="guest-actions">
+          <button id="guest-settings" class="outline" type="button" hidden>Thiết lập tự điền</button>
+          <button id="guest-submit" class="primary" type="submit" aria-describedby="guest-hint" disabled>Guest Checkout</button>
+        </div>
+      </div>
+      <p id="guest-error" class="error" role="alert" hidden></p>
+    </form>
+
     <section id="examples" class="examples" aria-labelledby="examples-title">
       <h2 id="examples-title">Tra nhanh</h2>
       <div id="quick-search" class="quick-search"></div>
@@ -49,20 +64,6 @@
         </div>
       </div>
       <p id="error" class="error" role="alert" hidden></p>
-      <form id="guest-cart" class="guest-cart" aria-label="Giỏ Darc Sport" novalidate hidden>
-        <div class="guest-bar">
-          <details id="guest-picks">
-            <summary id="guest-count" aria-live="polite"></summary>
-            <ul id="guest-items"></ul>
-          </details>
-          <p id="guest-hint">Chọn size còn hàng để đưa vào checkout.</p>
-          <div class="guest-actions">
-            <button id="guest-settings" class="outline" type="button" hidden>Thiết lập tự điền</button>
-            <button id="guest-submit" class="primary" type="submit" disabled>Guest Checkout</button>
-          </div>
-        </div>
-        <p id="guest-error" class="error" role="alert" hidden></p>
-      </form>
       <div id="products" class="products"></div>
       <button type="button" id="more" class="outline more" hidden>Xem thêm sản phẩm</button>
     </section>
