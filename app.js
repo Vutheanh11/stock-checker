@@ -1,4 +1,4 @@
-import { createDarcSportGuestCart, readPublishedQuantities } from './stock-quantities.js?v=guest-cart'
+import { createDarcSportGuestCart, readPublishedQuantities } from './stock-quantities.js?v=guest-fill'
 
 const endpoint = 'https://gymwear-stock-api.03-vutheanh-11a1.workers.dev/v1/stock'
 const darcSportStore = 'shop.darcsport.com'
@@ -328,7 +328,31 @@ for (const brand of brands) {
   })
   control['quick-search'].append(example)
 }
-chooseBrand(currentBrand)
+chooseBrand(new URLSearchParams(location.search).get('brand') === 'darcsport' ? brands.find(brand => brand.stores[0][0] === darcSportStore) : currentBrand)
+
+function openWithExtension(lines, signal) {
+  return new Promise((resolve, reject) => {
+    const id = crypto.randomUUID()
+    const response = 'stock-check:darc-guest-reply'
+    const timeout = AbortSignal.any([signal, AbortSignal.timeout(25_000)])
+    const controller = new AbortController()
+    document.addEventListener(response, event => {
+      if (event.detail?.id !== id) return
+      controller.abort()
+      if (event.detail.ok) resolve(true)
+      else reject(new Error(event.detail.error || 'Extension không mở được checkout Darc Sport.'))
+    }, { signal: controller.signal })
+    timeout.addEventListener('abort', () => {
+      controller.abort()
+      reject(new Error('Extension chưa phản hồi. Kiểm tra tab checkout trước khi thử lại.'))
+    }, { signal: controller.signal, once: true })
+    const event = new CustomEvent('stock-check:darc-guest', { cancelable: true, detail: { id, lines } })
+    if (document.dispatchEvent(event)) {
+      controller.abort()
+      resolve(false)
+    }
+  })
+}
 
 control.store.addEventListener('change', clearResults)
 control.size.addEventListener('change', renderResults)
@@ -350,10 +374,13 @@ control['guest-cart'].addEventListener('submit', async event => {
   control['guest-error'].hidden = true
   renderGuestCart()
   try {
-    const url = await createDarcSportGuestCart(lines, request.signal)
-    if (!request.signal.aborted) {
-      location.assign(url)
-      return
+    const opened = await openWithExtension(lines, request.signal)
+    if (!opened && !request.signal.aborted) {
+      const url = await createDarcSportGuestCart(lines, request.signal)
+      if (!request.signal.aborted) {
+        location.assign(url)
+        return
+      }
     }
   } catch (issue) {
     if (!request.signal.aborted) {

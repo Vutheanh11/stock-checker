@@ -9,8 +9,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./style.css?v=guest-cart">
-  <script type="module" src="./app.js?v=guest-cart"></script>
+  <link rel="stylesheet" href="./style.css?v=guest-fill">
+  <script type="module" src="./app.js?v=guest-fill"></script>
 </head>
 <body>
   <header class="topbar">
@@ -56,7 +56,10 @@
             <ul id="guest-items"></ul>
           </details>
           <p id="guest-hint">Chọn size còn hàng để đưa vào checkout.</p>
-          <button id="guest-submit" class="primary" type="submit" disabled>Guest Checkout</button>
+          <div class="guest-actions">
+            <button id="guest-settings" class="outline" type="button" hidden>Thiết lập tự điền</button>
+            <button id="guest-submit" class="primary" type="submit" disabled>Guest Checkout</button>
+          </div>
         </div>
         <p id="guest-error" class="error" role="alert" hidden></p>
       </form>

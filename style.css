@@ -66,6 +66,7 @@ h2 { margin: 0; font-size: 21px; line-height: 1.25; letter-spacing: -.04em; }
 .error { margin: 0; color: #801e13; padding: 13px 15px; border: 1px solid #efcfc6; border-radius: 10px; background: #fff4ef; font-size: 13px; }
 .guest-cart { margin-bottom: 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
 .guest-bar { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 10px; }
+.guest-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .guest-bar > p { flex: 1 1 180px; margin: 0; align-self: center; color: var(--muted); font-size: 12px; }
 .guest-bar > details { flex: 1 1 220px; min-width: 0; }
 .guest-bar summary { min-height: 44px; padding: 12px 2px; cursor: pointer; font-size: 13px; font-weight: 700; }

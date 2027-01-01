@@ -61,8 +61,16 @@ function darcSportProductLink(raw) {
 		handle: link.handle
 	};
 }
-// src/shopify.ts
-var shopifyEndpoint = (host) => `https://${host}/api/2026-07/graphql.json`;
+function shopifyCheckoutPage(raw) {
+	if (!raw) return;
+	try {
+		const url = new URL(raw);
+		if (url.protocol === "https:" && !url.port && !url.username && !url.password && (isShopifyStore(url.hostname) || url.hostname === "shop.darcsport.com") && /^\/(?:cart\/c\/|checkouts?\/)[a-z0-9]/i.test(url.pathname)) return {
+			url,
+			store: url.hostname
+		};
+	} catch {}
+}
 // src/types.ts
 var STORES = {
 	"row.gymshark.com": "ROW",
@@ -188,6 +196,8 @@ function parseProduct(html, rawUrl, now = Date.now()) {
 		colors: [...colors.values()]
 	};
 }
+// src/shopify.ts
+var shopifyEndpoint = (host) => `https://${host}/api/2026-07/graphql.json`;
 // src/services/verifiedGuestCart.ts
 var variantPrefix = "gid://shopify/ProductVariant/";
 var maxVerifiedLines = 100;
@@ -287,6 +297,39 @@ function breatheDivinityPublishedInventory(html, product) {
 		};
 	});
 }
+// src/services/darcSportCheckout.ts
+function isCartLine(value) {
+	const line = value;
+	return typeof line?.id === "string" && /^[1-9]\d{0,19}$/.test(line.id) && typeof line.quantity === "number" && Number.isInteger(line.quantity) && line.quantity >= 1 && line.quantity <= 0x7fffffff;
+}
+async function createDarcSportGuestCart(lines, cancel, countryCode) {
+	if (!Array.isArray(lines) || !lines.length || lines.length > 100 || !lines.every(isCartLine) || new Set(lines.map((line) => line.id)).size !== lines.length) throw new Error("Kiểm tra lại size và số lượng đã chọn. Mỗi giỏ có thể chứa tối đa 100 size.");
+	const signal = AbortSignal.any([cancel, AbortSignal.timeout(15e3)]);
+	try {
+		const target = shopifyCheckoutPage(await createVerifiedGuestCart(lines, countryCode, async (query, variables) => {
+			const response = await fetch(shopifyEndpoint(darcSportStore), {
+				method: "POST",
+				credentials: "omit",
+				redirect: "error",
+				cache: "no-store",
+				signal,
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					query,
+					variables
+				})
+			});
+			const result = await response.json();
+			if (!response.ok || !result.data || result.errors?.length) throw new Error("Shopify did not return cart data.");
+			return result.data;
+		}));
+		if (target?.store === "shop.darcsport.com") return target.url.href;
+	} catch (error) {
+		cancel.throwIfAborted();
+		if (error instanceof StorefrontError && error.code === "cart") throw new Error("Darc Sport chưa xác nhận đủ size và số lượng đã chọn. Kiểm tra lại tồn kho rồi thử lại.");
+	}
+	throw new Error("Chưa mở được checkout Darc Sport. Thử lại sau.");
+}
 // src/services/webStockQuantities.ts
 function gymsharkQuantities(product, url, html) {
 	const listing = parseProduct(html, url.href).colors.find((color) => color.url === url.href);
@@ -370,34 +413,5 @@ async function readPublishedQuantities(store, products, signal) {
 		results.splice(offset, batch.length, ...batch);
 	}
 	return results;
-}
-async function createDarcSportGuestCart(lines, cancel) {
-	if (!lines.length || new Set(lines.map((line) => line.id)).size !== lines.length || lines.some((line) => !/^[1-9]\d*$/.test(line.id) || !Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > 0x7fffffff)) throw new Error("Kiểm tra lại size và số lượng đã chọn.");
-	const signal = AbortSignal.any([cancel, AbortSignal.timeout(15e3)]);
-	try {
-		const checkout = await createVerifiedGuestCart(lines, void 0, async (query, variables) => {
-			const response = await fetch(shopifyEndpoint(darcSportStore), {
-				method: "POST",
-				credentials: "omit",
-				redirect: "error",
-				cache: "no-store",
-				signal,
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					query,
-					variables
-				})
-			});
-			const result = await response.json();
-			if (!response.ok || !result.data || result.errors?.length) throw new Error("Shopify did not return cart data.");
-			return result.data;
-		});
-		const url = new URL(checkout);
-		if (url.origin === `https://shop.darcsport.com` && !url.username && !url.password && /^\/(?:cart\/c\/|checkouts?\/)[a-z0-9]/i.test(url.pathname)) return url.href;
-	} catch (error) {
-		cancel.throwIfAborted();
-		if (error instanceof StorefrontError && error.code === "cart") throw new Error("Darc Sport chưa xác nhận đủ size và số lượng đã chọn. Kiểm tra lại tồn kho rồi thử lại.");
-	}
-	throw new Error("Chưa mở được checkout Darc Sport. Thử lại sau.");
 }
 export { createDarcSportGuestCart, readPublishedQuantities };
